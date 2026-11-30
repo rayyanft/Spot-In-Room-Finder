@@ -318,6 +318,264 @@ app.post('/api/checkout', async (req, res) => {
   }
 });
 
+// ================= RADAR TEMAN & FRIENDSHIPS =================
+
+// Ambil daftar teman (beserta lokasi ruangan aktifnya) + permintaan masuk & keluar
+app.get('/api/friends/radar/:userId', async (req, res) => {
+  const { userId } = req.params;
+  if (!UUID_REGEX.test(userId)) {
+    return res.status(400).json({ error: 'Format user_id tidak valid.' });
+  }
+
+  try {
+    const friendsRes = await pool.query(
+      `SELECT
+         f.id AS friendship_id,
+         p.id AS user_id,
+         p.name,
+         p.email,
+         p.role,
+         p.is_visible,
+         rs.id AS session_id,
+         rs.room_id,
+         rs.check_in_time,
+         r.room_name,
+         r.image_url AS room_image_url
+       FROM friendships f
+       JOIN profiles p
+         ON p.id = CASE WHEN f.user_id_1 = $1 THEN f.user_id_2 ELSE f.user_id_1 END
+       LEFT JOIN LATERAL (
+         SELECT id, room_id, check_in_time
+         FROM room_sessions
+         WHERE user_id = p.id AND status = 'active'
+         ORDER BY check_in_time DESC
+         LIMIT 1
+       ) rs ON true
+       LEFT JOIN rooms r ON r.id = rs.room_id
+       WHERE f.status = 'accepted' AND (f.user_id_1 = $1 OR f.user_id_2 = $1)
+       ORDER BY (rs.id IS NOT NULL AND COALESCE(p.is_visible, true)) DESC, p.name ASC`,
+      [userId]
+    );
+
+    const friends = friendsRes.rows.map((row) => {
+      const visible = row.is_visible !== false;
+      const hasRoom = Boolean(row.session_id && row.room_id && visible);
+      return {
+        friendship_id: row.friendship_id,
+        user_id: row.user_id,
+        name: row.name,
+        email: row.email,
+        role: row.role || 'Mahasiswa',
+        is_online_in_room: hasRoom,
+        current_room: hasRoom
+          ? {
+              room_id: row.room_id,
+              room_name: row.room_name,
+              image_url: row.room_image_url,
+              check_in_time: row.check_in_time,
+            }
+          : null,
+      };
+    });
+
+    const incomingRes = await pool.query(
+      `SELECT f.id AS friendship_id, f.created_at, p.id AS user_id, p.name, p.email, p.role
+       FROM friendships f
+       JOIN profiles p ON p.id = f.user_id_1
+       WHERE f.user_id_2 = $1 AND f.status = 'pending'
+       ORDER BY f.created_at DESC`,
+      [userId]
+    );
+
+    const outgoingRes = await pool.query(
+      `SELECT f.id AS friendship_id, f.created_at, p.id AS user_id, p.name, p.email, p.role
+       FROM friendships f
+       JOIN profiles p ON p.id = f.user_id_2
+       WHERE f.user_id_1 = $1 AND f.status = 'pending'
+       ORDER BY f.created_at DESC`,
+      [userId]
+    );
+
+    res.json({
+      friends,
+      incoming_requests: incomingRes.rows,
+      outgoing_requests: outgoingRes.rows,
+    });
+  } catch (error) {
+    console.error("Error mengambil data radar teman:", error.message);
+    res.status(500).json({ error: 'Gagal memuat data radar teman.' });
+  }
+});
+
+// Cari mahasiswa berdasarkan nama atau email
+app.get('/api/users/search', async (req, res) => {
+  const { q = '', user_id } = req.query;
+  const keyword = String(q).trim();
+
+  if (!user_id || !UUID_REGEX.test(String(user_id))) {
+    return res.status(400).json({ error: 'user_id tidak valid.' });
+  }
+
+  try {
+    const searchPattern = `%${keyword}%`;
+    const result = await pool.query(
+      `SELECT
+         p.id AS user_id,
+         p.name,
+         p.email,
+         p.role,
+         f.id AS friendship_id,
+         f.status AS raw_status,
+         f.user_id_1
+       FROM profiles p
+       LEFT JOIN friendships f
+         ON (f.user_id_1 = $1 AND f.user_id_2 = p.id)
+         OR (f.user_id_2 = $1 AND f.user_id_1 = p.id)
+       WHERE p.id <> $1
+         AND ($2 = '' OR p.name ILIKE $3 OR p.email ILIKE $3)
+       ORDER BY p.name ASC
+       LIMIT 20`,
+      [user_id, keyword, searchPattern]
+    );
+
+    const users = result.rows.map((row) => {
+      let friendship_status = 'none';
+      if (row.raw_status === 'accepted') {
+        friendship_status = 'accepted';
+      } else if (row.raw_status === 'pending') {
+        friendship_status = row.user_id_1 === user_id ? 'pending_sent' : 'pending_received';
+      }
+      return {
+        user_id: row.user_id,
+        name: row.name,
+        email: row.email,
+        role: row.role || 'Mahasiswa',
+        friendship_id: row.friendship_id,
+        friendship_status,
+      };
+    });
+
+    res.json({ users });
+  } catch (error) {
+    console.error("Error mencari pengguna:", error.message);
+    res.status(500).json({ error: 'Gagal mencari pengguna.' });
+  }
+});
+
+// Kirim permintaan pertemanan
+app.post('/api/friends/request', async (req, res) => {
+  const { user_id, target_user_id } = req.body;
+
+  if (!user_id || !target_user_id || !UUID_REGEX.test(user_id) || !UUID_REGEX.test(target_user_id)) {
+    return res.status(400).json({ error: 'ID pengguna tidak valid.' });
+  }
+  if (user_id === target_user_id) {
+    return res.status(400).json({ error: 'Tidak bisa menambahkan diri sendiri sebagai teman.' });
+  }
+
+  try {
+    const existingRes = await pool.query(
+      `SELECT * FROM friendships
+       WHERE (user_id_1 = $1 AND user_id_2 = $2)
+          OR (user_id_1 = $2 AND user_id_2 = $1)
+       LIMIT 1`,
+      [user_id, target_user_id]
+    );
+
+    if (existingRes.rows.length > 0) {
+      const existing = existingRes.rows[0];
+      if (existing.status === 'accepted') {
+        return res.status(409).json({ error: 'Kamu sudah berteman dengan pengguna ini.' });
+      }
+      if (existing.user_id_1 === target_user_id) {
+        const updated = await pool.query(
+          `UPDATE friendships SET status = 'accepted' WHERE id = $1 RETURNING *`,
+          [existing.id]
+        );
+        return res.json({ pesan: 'Permintaan pertemanan diterima!', friendship: updated.rows[0] });
+      }
+      return res.status(409).json({ error: 'Permintaan pertemanan sudah dikirim sebelumnya.' });
+    }
+
+    const inserted = await pool.query(
+      `INSERT INTO friendships (user_id_1, user_id_2, status)
+       VALUES ($1, $2, 'pending')
+       RETURNING *`,
+      [user_id, target_user_id]
+    );
+
+    res.status(201).json({
+      pesan: 'Permintaan pertemanan berhasil dikirim!',
+      friendship: inserted.rows[0],
+    });
+  } catch (error) {
+    console.error("Error kirim permintaan teman:", error.message);
+    res.status(500).json({ error: 'Gagal mengirim permintaan pertemanan.' });
+  }
+});
+
+// Terima atau tolak permintaan pertemanan
+app.post('/api/friends/respond', async (req, res) => {
+  const { friendship_id, user_id, action } = req.body;
+
+  if (!friendship_id || !user_id || !['accept', 'reject'].includes(action)) {
+    return res.status(400).json({ error: 'Parameter permintaan tidak valid.' });
+  }
+
+  try {
+    const check = await pool.query(
+      `SELECT * FROM friendships WHERE id = $1 AND user_id_2 = $2 AND status = 'pending'`,
+      [friendship_id, user_id]
+    );
+
+    if (check.rows.length === 0) {
+      return res.status(404).json({ error: 'Permintaan pertemanan tidak ditemukan.' });
+    }
+
+    if (action === 'accept') {
+      const updated = await pool.query(
+        `UPDATE friendships SET status = 'accepted' WHERE id = $1 RETURNING *`,
+        [friendship_id]
+      );
+      return res.json({ pesan: 'Permintaan pertemanan diterima!', friendship: updated.rows[0] });
+    }
+
+    await pool.query(`DELETE FROM friendships WHERE id = $1`, [friendship_id]);
+    res.json({ pesan: 'Permintaan pertemanan ditolak.' });
+  } catch (error) {
+    console.error("Error respon permintaan teman:", error.message);
+    res.status(500).json({ error: 'Gagal memproses permintaan pertemanan.' });
+  }
+});
+
+// Hapus teman atau batalkan permintaan keluar
+app.delete('/api/friends/:friendshipId', async (req, res) => {
+  const { friendshipId } = req.params;
+  const { user_id } = req.query;
+
+  if (!user_id || !UUID_REGEX.test(String(user_id))) {
+    return res.status(400).json({ error: 'user_id tidak valid.' });
+  }
+
+  try {
+    const deleted = await pool.query(
+      `DELETE FROM friendships
+       WHERE id = $1 AND (user_id_1 = $2 OR user_id_2 = $2)
+       RETURNING *`,
+      [friendshipId, user_id]
+    );
+
+    if (deleted.rows.length === 0) {
+      return res.status(404).json({ error: 'Data pertemanan tidak ditemukan.' });
+    }
+
+    res.json({ pesan: 'Pertemanan berhasil dihapus.' });
+  } catch (error) {
+    console.error("Error hapus teman:", error.message);
+    res.status(500).json({ error: 'Gagal menghapus pertemanan.' });
+  }
+});
+
 app.post('/api/register', async (req, res) => {
   const { nama, email, password } = req.body;
   try {

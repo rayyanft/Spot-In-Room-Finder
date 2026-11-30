@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { Html5Qrcode } from 'html5-qrcode';
+import LocationMap, { haversineMeters } from '../components/LocationMap';
 import {
   QrCode,
   Camera,
@@ -13,8 +14,8 @@ import {
   ArrowRight,
   LogOut,
   ExternalLink,
+  Smartphone,
 } from 'lucide-react';
-import { API_BASE_URL, getStoredUser } from '../lib/spotInHelpers';
 
 function extractQrCode(rawText) {
   const trimmed = String(rawText || '').trim();
@@ -31,50 +32,22 @@ function extractQrCode(rawText) {
   return trimmed;
 }
 
-function getGeolocationErrorMessage(err) {
-  if (err?.code === 1) {
-    return 'Izin lokasi ditolak. Aktifkan izin lokasi di browser untuk check-in.';
-  }
-  if (err?.code === 2) {
-    return 'Sinyal GPS tidak tersedia. Pastikan GPS perangkat aktif.';
-  }
-  if (err?.code === 3) {
-    return 'Waktu permintaan GPS habis. Coba perbarui lokasi lagi.';
-  }
-  return 'Gagal mendapatkan lokasi GPS.';
-}
-
-async function cleanupScannerInstance(scanner) {
-  if (!scanner) return;
-  try {
-    if (scanner.isScanning) {
-      await scanner.stop();
-    }
-    await Promise.resolve(scanner.clear());
-  } catch (err) {
-    console.error('Gagal menghentikan kamera:', err);
-  }
-}
-
 export default function ScanQR() {
-  const [searchParams] = useSearchParams();
-  const initialRoomId = searchParams.get('roomId') || '';
-
-  const [mode, setMode] = useState(initialRoomId ? 'manual' : 'camera'); // 'camera' | 'manual'
-  const [manualCode, setManualCode] = useState(initialRoomId);
+  const [mode, setMode] = useState('camera'); // 'camera' | 'manual'
+  const [manualCode, setManualCode] = useState('');
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
 
-  const hasGeolocation = typeof navigator !== 'undefined' && Boolean(navigator.geolocation);
   const [gps, setGps] = useState({
-    loading: hasGeolocation,
+    loading: true,
     latitude: null,
     longitude: null,
     accuracy: null,
-    error: hasGeolocation ? '' : 'Browser kamu tidak mendukung GPS / Geolocation.',
+    error: '',
   });
 
   const [activeSession, setActiveSession] = useState(null);
+  const [rooms, setRooms] = useState([]);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
 
   const [status, setStatus] = useState({
@@ -87,13 +60,18 @@ export default function ScanQR() {
   const scannerRef = useRef(null);
   const isProcessingScanRef = useRef(false);
 
-  const storedUser = getStoredUser();
-  const userId = storedUser?.id;
+  const storedUser = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('user'));
+    } catch {
+      return null;
+    }
+  })();
 
   const fetchActiveSession = useCallback(async () => {
-    if (!userId) return;
+    if (!storedUser?.id) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/api/sessions/active/${userId}`);
+      const res = await fetch(`http://localhost:5000/api/sessions/active/${storedUser.id}`);
       if (res.ok) {
         const data = await res.json();
         setActiveSession(data.session || null);
@@ -101,7 +79,7 @@ export default function ScanQR() {
     } catch (err) {
       console.error('Gagal cek sesi aktif:', err);
     }
-  }, [userId]);
+  }, [storedUser?.id]);
 
   const requestLocation = useCallback(() => {
     return new Promise((resolve, reject) => {
@@ -125,7 +103,14 @@ export default function ScanQR() {
           resolve(coords);
         },
         (err) => {
-          const msg = getGeolocationErrorMessage(err);
+          let msg = 'Gagal mendapatkan lokasi GPS.';
+          if (err.code === 1) {
+            msg = 'Izin lokasi ditolak. Aktifkan izin lokasi di browser untuk check-in.';
+          } else if (err.code === 2) {
+            msg = 'Sinyal GPS tidak tersedia. Pastikan GPS perangkat aktif.';
+          } else if (err.code === 3) {
+            msg = 'Waktu permintaan GPS habis. Coba perbarui lokasi lagi.';
+          }
           setGps({ loading: false, latitude: null, longitude: null, accuracy: null, error: msg });
           reject(new Error(msg));
         },
@@ -139,9 +124,17 @@ export default function ScanQR() {
   }, []);
 
   const stopCamera = useCallback(async () => {
-    const scanner = scannerRef.current;
-    scannerRef.current = null;
-    await cleanupScannerInstance(scanner);
+    if (scannerRef.current) {
+      try {
+        if (scannerRef.current.isScanning) {
+          await scannerRef.current.stop();
+        }
+        await scannerRef.current.clear();
+      } catch (err) {
+        console.error('Gagal menghentikan kamera:', err);
+      }
+      scannerRef.current = null;
+    }
     setCameraActive(false);
   }, []);
 
@@ -158,7 +151,7 @@ export default function ScanQR() {
         return;
       }
 
-      if (!userId) {
+      if (!storedUser?.id) {
         setStatus({
           loading: false,
           error: 'Sesi login tidak ditemukan. Silakan login ulang.',
@@ -184,11 +177,11 @@ export default function ScanQR() {
       }
 
       try {
-        const response = await fetch(`${API_BASE_URL}/api/checkin`, {
+        const response = await fetch('http://localhost:5000/api/checkin', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            user_id: userId,
+            user_id: storedUser.id,
             qr_token: code,
             latitude: coords.latitude,
             longitude: coords.longitude,
@@ -226,7 +219,7 @@ export default function ScanQR() {
         });
       }
     },
-    [userId, requestLocation, fetchActiveSession]
+    [storedUser?.id, requestLocation, fetchActiveSession]
   );
 
   const startCamera = useCallback(async () => {
@@ -241,14 +234,7 @@ export default function ScanQR() {
 
       await html5QrCode.start(
         { facingMode: 'environment' },
-        {
-          fps: 10,
-          qrbox: (viewfinderWidth, viewfinderHeight) => {
-            const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
-            const size = Math.max(150, Math.min(240, Math.floor(minEdge * 0.7)));
-            return { width: size, height: size };
-          },
-        },
+        { fps: 10, qrbox: { width: 240, height: 240 } },
         async (decodedText) => {
           if (isProcessingScanRef.current) return;
           isProcessingScanRef.current = true;
@@ -273,58 +259,41 @@ export default function ScanQR() {
   }, [stopCamera, submitCheckIn]);
 
   useEffect(() => {
-    let cancelled = false;
+    fetchActiveSession();
+    requestLocation().catch(() => {});
 
-    if (userId) {
-      fetch(`${API_BASE_URL}/api/sessions/active/${userId}`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (!cancelled && data) {
-            setActiveSession(data.session || null);
-          }
-        })
-        .catch((err) => {
-          console.error('Gagal cek sesi aktif:', err);
-        });
-    }
-
-    if (hasGeolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          if (cancelled) return;
-          setGps({
-            loading: false,
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracy: Math.round(position.coords.accuracy),
-            error: '',
-          });
-        },
-        (err) => {
-          if (cancelled) return;
-          setGps({
-            loading: false,
-            latitude: null,
-            longitude: null,
-            accuracy: null,
-            error: getGeolocationErrorMessage(err),
-          });
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 12000,
-          maximumAge: 0,
-        }
-      );
-    }
+    fetch('http://localhost:5000/api/rooms')
+      .then((res) => res.json())
+      .then((data) => {
+        if (Array.isArray(data)) setRooms(data);
+      })
+      .catch(() => {});
 
     return () => {
-      cancelled = true;
-      const scanner = scannerRef.current;
-      scannerRef.current = null;
-      cleanupScannerInstance(scanner);
+      stopCamera();
     };
-  }, [userId, hasGeolocation]);
+  }, [fetchActiveSession, requestLocation, stopCamera]);
+
+  const nearestRoomInfo = useMemo(() => {
+    if (gps.latitude === null || gps.longitude === null || rooms.length === 0) return null;
+    let best = null;
+    for (const room of rooms) {
+      const rLat = Number(room.latitude);
+      const rLon = Number(room.longitude);
+      if (Number.isNaN(rLat) || Number.isNaN(rLon)) continue;
+      const dist = Math.round(haversineMeters(gps.latitude, gps.longitude, rLat, rLon));
+      if (!best || dist < best.distance) {
+        best = {
+          room,
+          distance: dist,
+          tolerance: Number(room.radius_tolerance) || 20,
+        };
+      }
+    }
+    return best;
+  }, [gps.latitude, gps.longitude, rooms]);
+
+  const isLowAccuracy = gps.accuracy !== null && gps.accuracy > 50;
 
   const handleModeChange = async (nextMode) => {
     if (nextMode !== 'camera') {
@@ -340,18 +309,17 @@ export default function ScanQR() {
   };
 
   const handleCheckout = async () => {
-    if (!activeSession || !userId) return;
+    if (!activeSession) return;
     setCheckoutLoading(true);
     setStatus({ loading: false, error: '', success: '', checkedInRoomId: null });
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/checkout`, {
+      const response = await fetch('http://localhost:5000/api/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          user_id: userId,
+          user_id: storedUser?.id,
           session_id: activeSession.id,
-          reason: 'manual',
         }),
       });
       const data = await response.json();
@@ -406,42 +374,82 @@ export default function ScanQR() {
           </div>
         )}
 
-        {/* Status GPS */}
-        <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-sm flex items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div
-              className={`p-2 rounded-xl shrink-0 ${
-                gps.error
-                  ? 'bg-red-50 text-red-600'
-                  : gps.latitude !== null
+        {/* Status GPS & Peta Lokasi Live */}
+        <div className="bg-white rounded-3xl p-4 md:p-5 border border-gray-100 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div
+                className={`p-2 rounded-xl shrink-0 ${
+                  gps.error
+                    ? 'bg-red-50 text-red-600'
+                    : isLowAccuracy
+                    ? 'bg-amber-50 text-amber-600'
+                    : gps.latitude !== null
                     ? 'bg-green-50 text-green-600'
                     : 'bg-blue-50 text-blue-600'
+                }`}
+              >
+                <MapPin className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold text-gray-900">Verifikasi Lokasi GPS (Ketat 20m)</p>
+                {gps.loading ? (
+                  <p className="text-xs text-gray-500">Mengambil koordinat GPS perangkat...</p>
+                ) : gps.error ? (
+                  <p className="text-xs text-red-600">{gps.error}</p>
+                ) : (
+                  <p className={`text-xs ${isLowAccuracy ? 'text-amber-700' : 'text-green-700'}`}>
+                    Aktif ({gps.latitude.toFixed(6)}, {gps.longitude.toFixed(6)}) • Akurasi ±{gps.accuracy}m
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => requestLocation().catch(() => {})}
+              disabled={gps.loading}
+              className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition cursor-pointer shrink-0"
+              title="Perbarui lokasi GPS"
+            >
+              <RefreshCw className={`w-4 h-4 ${gps.loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          {/* Peta Live OpenStreetMap */}
+          <LocationMap userLocation={gps} rooms={rooms} />
+
+          {/* Info Jarak ke Ruangan Terdekat */}
+          {nearestRoomInfo && (
+            <div
+              className={`px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center justify-between gap-2 border ${
+                nearestRoomInfo.distance <= nearestRoomInfo.tolerance
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : 'bg-gray-50 text-gray-700 border-gray-200'
               }`}
             >
-              <MapPin className="w-5 h-5" />
+              <span>
+                Ruangan terdekat: <b>{nearestRoomInfo.room.room_name}</b>
+              </span>
+              <span className="font-bold shrink-0">
+                {nearestRoomInfo.distance <= nearestRoomInfo.tolerance
+                  ? `Dalam radius (${nearestRoomInfo.distance}m)`
+                  : `Jarak ${nearestRoomInfo.distance}m (maks. ${nearestRoomInfo.tolerance}m)`}
+              </span>
             </div>
-            <div>
-              <p className="text-sm font-bold text-gray-900">Verifikasi Lokasi GPS (Ketat)</p>
-              {gps.loading ? (
-                <p className="text-xs text-gray-500">Mengambil koordinat GPS perangkat...</p>
-              ) : gps.error ? (
-                <p className="text-xs text-red-600">{gps.error}</p>
-              ) : (
-                <p className="text-xs text-green-700">
-                  Aktif ({gps.latitude.toFixed(6)}, {gps.longitude.toFixed(6)}) • Akurasi ±{gps.accuracy}m
+          )}
+
+          {/* Peringatan Akurasi Rendah (khusus laptop / indoor Wi-Fi) */}
+          {isLowAccuracy && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2.5 text-xs text-amber-900">
+              <Smartphone className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">Akurasi GPS Perangkat Rendah (±{gps.accuracy}m)</p>
+                <p className="text-amber-800 mt-0.5">
+                  Laptop tidak memiliki chip GPS satelit dan menebak lokasi lewat Wi-Fi/IP sehingga titik di peta bisa meleset. Untuk check-in yang akurat (radius 20m), disarankan scan menggunakan <b>HP dengan GPS aktif</b>.
                 </p>
-              )}
+              </div>
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => requestLocation().catch(() => {})}
-            disabled={gps.loading}
-            className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition cursor-pointer shrink-0"
-            title="Perbarui lokasi GPS"
-          >
-            <RefreshCw className={`w-4 h-4 ${gps.loading ? 'animate-spin' : ''}`} />
-          </button>
+          )}
         </div>
 
         {/* Alert Hasil Check-in */}

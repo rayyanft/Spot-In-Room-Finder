@@ -6,6 +6,7 @@ import Auth from './pages/SignInLogin';
 import ScanQR from './pages/ScanQR';
 import RadarTeman from './pages/RadarTeman';
 import StudySession from './pages/StudySession';
+import Profile from './pages/Profile';
 
 function ProtectedRoute({ children }) {
   const user = localStorage.getItem('user');
@@ -32,6 +33,7 @@ export default function App() {
                   <Route path="/radar" element={<RadarTeman />} />
                   <Route path="/scan" element={<ScanQR />} />
                   <Route path="/sesi" element={<StudySession />} />
+                  <Route path="/profil" element={<Profile/>}/>
                 </Routes>
               </MainLayout>
             </ProtectedRoute>

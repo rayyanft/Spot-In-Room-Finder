@@ -5,6 +5,7 @@ import ExploreRooms from './pages/ExploreRooms';
 import RoomDetail from './pages/RoomDetail';
 import Auth from './pages/SignInLogin'; 
 import ScanQR from './pages/ScanQR';
+import RadarTeman from './pages/RadarTeman';
 
 function ProtectedRoute({children}){
   const user = localStorage.getItem("user");
@@ -26,6 +27,7 @@ export default function App() {
               <Routes>
                 <Route path="/" element={<ExploreRooms/>} />
                 <Route path="/room/:id" element={<RoomDetail/>} />
+                <Route path="/radar" element={<RadarTeman/>} />
                 <Route path="/scan" element={<ScanQR/>} />
               </Routes>
             </MainLayout>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Users,
@@ -105,10 +105,39 @@ export default function RadarTeman() {
   );
 
   useEffect(() => {
-    fetchRadar(true);
-    const interval = setInterval(() => fetchRadar(true), 30000);
-    return () => clearInterval(interval);
-  }, [fetchRadar]);
+    let cancelled = false;
+
+    const loadSilent = async () => {
+      if (!storedUser?.id) {
+        if (!cancelled) setLoading(false);
+        return;
+      }
+      try {
+        const res = await fetch(`http://localhost:5000/api/friends/radar/${storedUser.id}`);
+        const data = await res.json();
+        if (!cancelled) {
+          if (res.ok) {
+            setFriends(data.friends || []);
+            setIncoming(data.incoming_requests || []);
+            setOutgoing(data.outgoing_requests || []);
+          } else {
+            showFeedback('error', data.error || 'Gagal memuat Radar Teman.');
+          }
+        }
+      } catch {
+        if (!cancelled) showFeedback('error', 'Gagal terhubung ke server.');
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadSilent();
+    const interval = setInterval(loadSilent, 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [storedUser?.id]);
 
   useEffect(() => {
     if (activeTab === 'search') {

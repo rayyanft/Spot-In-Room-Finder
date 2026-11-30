@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -15,60 +15,24 @@ import {
   AlertCircle,
   Sparkles,
 } from 'lucide-react';
+import {
+  API_BASE_URL,
+  FALLBACK_ROOM_IMAGE,
+  getStoredUser,
+  getOccupancyMeta,
+  formatTimeId,
+} from '../lib/spotInHelpers';
 
-const FALLBACK_IMAGE =
-  'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&q=80&w=1200';
+const FACILITY_ICONS = [
+  { match: /wifi|eduroam|internet/i, icon: Wifi, color: 'bg-green-50 text-green-600' },
+  { match: /ac|sejuk|dingin|suhu/i, icon: Wind, color: 'bg-blue-50 text-blue-600' },
+  { match: /stopkontak|listrik|colokan|charger/i, icon: BatteryCharging, color: 'bg-amber-50 text-amber-600' },
+  { match: /air|dispenser|minum/i, icon: Droplets, color: 'bg-cyan-50 text-cyan-600' },
+];
 
-function getFacilityMeta(name) {
-  const lower = String(name).toLowerCase();
-  if (lower.includes('wifi') || lower.includes('internet') || lower.includes('eduroam')) {
-    return { icon: Wifi, bg: 'bg-green-50 text-green-600' };
-  }
-  if (lower.includes('ac') || lower.includes('suhu') || lower.includes('dingin')) {
-    return { icon: Wind, bg: 'bg-blue-50 text-blue-600' };
-  }
-  if (lower.includes('stopkontak') || lower.includes('listrik') || lower.includes('colokan')) {
-    return { icon: BatteryCharging, bg: 'bg-amber-50 text-amber-600' };
-  }
-  if (lower.includes('air') || lower.includes('dispenser')) {
-    return { icon: Droplets, bg: 'bg-cyan-50 text-cyan-600' };
-  }
-  return { icon: Sparkles, bg: 'bg-indigo-50 text-indigo-600' };
-}
-
-function getCrowdBadge(occupancyPct) {
-  if (occupancyPct >= 100) {
-    return {
-      label: 'Penuh',
-      desc: 'Tidak ada kursi tersedia',
-      className: 'bg-red-50 text-red-700 border-red-100',
-    };
-  }
-  if (occupancyPct >= 70) {
-    return {
-      label: 'Cukup Ramai',
-      desc: 'Kursi tersisa terbatas',
-      className: 'bg-orange-50 text-orange-700 border-orange-100',
-    };
-  }
-  if (occupancyPct >= 30) {
-    return {
-      label: 'Sedang',
-      desc: 'Ideal untuk belajar & diskusi',
-      className: 'bg-amber-50 text-amber-700 border-amber-100',
-    };
-  }
-  return {
-    label: 'Leluasa / Sepi',
-    desc: 'Banyak kursi kosong',
-    className: 'bg-green-50 text-green-700 border-green-100',
-  };
-}
-
-function formatCheckInTime(isoString) {
-  if (!isoString) return '';
-  const date = new Date(isoString);
-  return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+function getFacilityVisual(label) {
+  const found = FACILITY_ICONS.find((entry) => entry.match.test(label));
+  return found || { icon: Sparkles, color: 'bg-indigo-50 text-indigo-600' };
 }
 
 export default function RoomDetail() {
@@ -80,19 +44,14 @@ export default function RoomDetail() {
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [actionMessage, setActionMessage] = useState({ type: '', text: '' });
 
-  const storedUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('user'));
-    } catch {
-      return null;
-    }
-  })();
+  const storedUser = getStoredUser();
+  const userId = storedUser?.id;
 
   const fetchRoomDetail = useCallback(async () => {
     try {
       setError('');
-      const query = storedUser?.id ? `?user_id=${encodeURIComponent(storedUser.id)}` : '';
-      const response = await fetch(`http://localhost:5000/api/rooms/${id}${query}`);
+      const query = userId ? `?user_id=${encodeURIComponent(userId)}` : '';
+      const response = await fetch(`${API_BASE_URL}/api/rooms/${id}${query}`);
       const data = await response.json();
 
       if (!response.ok) {
@@ -107,12 +66,38 @@ export default function RoomDetail() {
     } finally {
       setLoading(false);
     }
-  }, [id, storedUser?.id]);
+  }, [id, userId]);
 
   useEffect(() => {
-    setLoading(true);
-    fetchRoomDetail();
-  }, [fetchRoomDetail]);
+    let cancelled = false;
+    const query = userId ? `?user_id=${encodeURIComponent(userId)}` : '';
+
+    fetch(`${API_BASE_URL}/api/rooms/${id}${query}`)
+      .then(async (response) => {
+        const data = await response.json();
+        if (cancelled) return;
+        if (!response.ok) {
+          setError(data.error || 'Gagal memuat detail ruangan.');
+          setRoom(null);
+        } else {
+          setError('');
+          setRoom(data);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.error('Error fetch room detail:', err);
+          setError('Gagal terhubung ke server.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [id, userId]);
 
   const handleCheckout = async () => {
     if (!room?.current_user_session) return;
@@ -120,12 +105,13 @@ export default function RoomDetail() {
     setActionMessage({ type: '', text: '' });
 
     try {
-      const response = await fetch('http://localhost:5000/api/checkout', {
+      const response = await fetch(`${API_BASE_URL}/api/checkout`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          user_id: storedUser?.id,
+          user_id: userId,
           session_id: room.current_user_session.session_id,
+          reason: 'manual',
         }),
       });
       const data = await response.json();
@@ -146,7 +132,7 @@ export default function RoomDetail() {
     return (
       <div className="bg-gray-50 min-h-screen flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
-          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600"></div>
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600" />
           <p className="text-sm text-gray-500">Memuat detail ruangan...</p>
         </div>
       </div>
@@ -166,8 +152,11 @@ export default function RoomDetail() {
             <h2 className="text-lg font-bold text-gray-900 mb-1">Ruangan Tidak Dapat Dimuat</h2>
             <p className="text-sm text-gray-500 mb-5">{error || 'Data ruangan tidak ditemukan.'}</p>
             <button
-              onClick={fetchRoomDetail}
-              className="px-5 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition"
+              onClick={() => {
+                setLoading(true);
+                fetchRoomDetail();
+              }}
+              className="px-5 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition cursor-pointer"
             >
               Coba Lagi
             </button>
@@ -177,11 +166,7 @@ export default function RoomDetail() {
     );
   }
 
-  const activeCount = Number(room.active_count) || 0;
-  const capacity = Number(room.capacity) || 1;
-  const occupancyPct = Math.min(100, Math.round((activeCount / capacity) * 100));
-  const emptyPct = Math.max(0, 100 - occupancyPct);
-  const crowdBadge = getCrowdBadge(occupancyPct);
+  const occupancy = getOccupancyMeta(room.occupied_count ?? room.active_count, room.capacity);
   const facilities = Array.isArray(room.facilities) ? room.facilities : [];
   const activeUsers = Array.isArray(room.active_users) ? room.active_users : [];
   const friendsInRoom = activeUsers.filter((u) => u.is_friend);
@@ -201,17 +186,21 @@ export default function RoomDetail() {
         <div className="relative bg-white rounded-3xl overflow-hidden shadow-sm border border-gray-100 mb-6">
           <div className="h-48 md:h-72 bg-gray-300 relative">
             <img
-              src={room.image_url || FALLBACK_IMAGE}
+              src={room.image_url || FALLBACK_ROOM_IMAGE}
               onError={(e) => {
-                e.currentTarget.src = FALLBACK_IMAGE;
+                e.currentTarget.src = FALLBACK_ROOM_IMAGE;
               }}
               alt={room.room_name}
               className="w-full h-full object-cover"
             />
-            <div className="absolute inset-0 bg-linear-to-t from-black/80 to-transparent"></div>
+            <div className="absolute inset-0 bg-linear-to-t from-black/80 to-transparent" />
 
             <div className="absolute bottom-4 left-4 right-4 md:bottom-8 md:left-8 text-white">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-green-400 mb-2 uppercase tracking-wide">
+              <div
+                className={`flex items-center gap-1.5 text-xs font-bold mb-2 uppercase tracking-wide ${
+                  room.status === 'available' ? 'text-green-400' : 'text-red-300'
+                }`}
+              >
                 <CheckCircle className="w-4 h-4" />
                 {room.status === 'available' ? 'RUANG BELAJAR TERSEDIA' : `STATUS: ${room.status}`}
               </div>
@@ -227,25 +216,26 @@ export default function RoomDetail() {
             <div className="flex-1">
               <div className="flex justify-between items-end mb-2">
                 <div className="text-2xl font-black text-gray-900">
-                  {activeCount}{' '}
-                  <span className="text-sm text-gray-500 font-medium">/ {capacity} Kursi Terisi</span>
+                  {occupancy.occupied}{' '}
+                  <span className="text-sm text-gray-500 font-medium">
+                    / {occupancy.capacity} Kursi Terisi
+                  </span>
                 </div>
-                <div className="text-xs font-bold text-green-600">{emptyPct}% Kosong</div>
+                <div className="text-xs font-bold text-green-600">
+                  {occupancy.availablePercent}% Kosong ({occupancy.remaining} kursi)
+                </div>
               </div>
-              <div className="w-full bg-gray-200 rounded-full h-2.5 overflow-hidden">
+              <div className="w-full bg-gray-200 rounded-full h-2">
                 <div
-                  className={`h-2.5 rounded-full transition-all duration-500 ${
-                    occupancyPct >= 90 ? 'bg-red-500' : occupancyPct >= 70 ? 'bg-orange-500' : 'bg-blue-600'
-                  }`}
-                  style={{ width: `${occupancyPct}%` }}
-                ></div>
+                  className={`${occupancy.barClass} h-2 rounded-full transition-all duration-300`}
+                  style={{ width: `${occupancy.percentage}%` }}
+                />
               </div>
             </div>
             <div
-              className={`px-4 py-2 rounded-xl border text-sm font-semibold flex items-center gap-2 w-fit ${crowdBadge.className}`}
+              className={`px-4 py-2 rounded-xl border text-sm font-semibold flex items-center gap-2 w-fit ${occupancy.badgeClass}`}
             >
-              {crowdBadge.label}
-              <span className="text-xs font-normal text-gray-600 hidden md:inline">• {crowdBadge.desc}</span>
+              <span>Status: {occupancy.label}</span>
             </div>
           </div>
         </div>
@@ -260,22 +250,23 @@ export default function RoomDetail() {
               </div>
 
               {facilities.length === 0 ? (
-                <p className="text-sm text-gray-500 bg-gray-50 rounded-2xl p-4 border border-gray-100">
-                  Belum ada data fasilitas yang ditambahkan untuk ruangan ini.
+                <p className="text-sm text-gray-500 py-2">
+                  Belum ada daftar fasilitas khusus yang tercatat untuk ruangan ini.
                 </p>
               ) : (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {facilities.map((facility, idx) => {
-                    const { icon: IconComp, bg } = getFacilityMeta(facility);
+                    const visual = getFacilityVisual(facility);
+                    const Icon = visual.icon;
                     return (
-                      <div key={idx} className="p-3 border border-gray-100 rounded-2xl flex gap-3 items-center">
-                        <div className={`p-2 rounded-xl ${bg}`}>
-                          <IconComp className="w-5 h-5" />
+                      <div
+                        key={`${facility}-${idx}`}
+                        className="p-3 border border-gray-100 rounded-2xl flex gap-3 items-center"
+                      >
+                        <div className={`p-2 rounded-xl ${visual.color}`}>
+                          <Icon className="w-5 h-5" />
                         </div>
-                        <div>
-                          <p className="font-bold text-sm text-gray-900">{facility}</p>
-                          <p className="text-[11px] text-gray-500">Tersedia</p>
-                        </div>
+                        <p className="font-bold text-sm text-gray-900">{facility}</p>
                       </div>
                     );
                   })}
@@ -283,27 +274,19 @@ export default function RoomDetail() {
               )}
             </div>
 
-            {/* Daftar Orang yang Sedang di Ruangan */}
+            {/* Daftar Pengguna Aktif */}
             <div className="bg-white p-4 md:p-6 rounded-3xl shadow-sm border border-gray-100">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-lg font-bold text-gray-900">Sedang di Ruangan</h2>
-                  <span className="bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
-                    Live
-                  </span>
-                </div>
-                <button
-                  onClick={fetchRoomDetail}
-                  className="text-xs font-semibold text-blue-600 hover:underline"
-                >
-                  Segarkan
-                </button>
+              <div className="flex items-center gap-2 mb-4">
+                <h2 className="text-lg font-bold text-gray-900">Sedang di Ruangan</h2>
+                <span className="bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                  Live
+                </span>
               </div>
 
               <div className="flex gap-2 mb-4 border-b border-gray-100 pb-4 overflow-x-auto">
                 <button
                   onClick={() => setActiveTab('all')}
-                  className={`text-sm font-semibold px-4 py-1.5 rounded-full shrink-0 transition ${
+                  className={`text-sm font-semibold px-4 py-1.5 rounded-full shrink-0 transition cursor-pointer ${
                     activeTab === 'all'
                       ? 'bg-blue-600 text-white'
                       : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
@@ -313,7 +296,7 @@ export default function RoomDetail() {
                 </button>
                 <button
                   onClick={() => setActiveTab('friends')}
-                  className={`text-sm font-semibold px-4 py-1.5 rounded-full shrink-0 transition ${
+                  className={`text-sm font-semibold px-4 py-1.5 rounded-full shrink-0 transition cursor-pointer ${
                     activeTab === 'friends'
                       ? 'bg-blue-600 text-white'
                       : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
@@ -324,13 +307,13 @@ export default function RoomDetail() {
               </div>
 
               {displayedUsers.length === 0 ? (
-                <div className="text-center py-8 bg-gray-50 rounded-2xl border border-gray-100">
-                  <Users className="w-8 h-8 text-gray-400 mx-auto mb-2" />
-                  <p className="text-sm font-medium text-gray-600">
+                <div className="text-center py-6 text-sm text-gray-500 flex flex-col items-center gap-2">
+                  <Users className="w-6 h-6 text-gray-300" />
+                  <span>
                     {activeTab === 'friends'
                       ? 'Belum ada temanmu yang sedang check-in di ruangan ini.'
                       : 'Belum ada pengguna yang sedang check-in di ruangan ini.'}
-                  </p>
+                  </span>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -363,7 +346,7 @@ export default function RoomDetail() {
                             <span>{person.role}</span>
                             <span>•</span>
                             <span className="inline-flex items-center gap-1">
-                              <Clock className="w-3 h-3" /> Check-in {formatCheckInTime(person.check_in_time)}
+                              <Clock className="w-3 h-3" /> Check-in {formatTimeId(person.check_in_time)}
                             </span>
                           </p>
                         </div>
@@ -393,21 +376,30 @@ export default function RoomDetail() {
               {room.current_user_session ? (
                 <>
                   <div className="inline-flex items-center gap-1.5 text-xs font-bold text-green-700 bg-green-50 px-3 py-1 rounded-full mb-3">
-                    <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
-                    Sesi Aktif Sejak {formatCheckInTime(room.current_user_session.check_in_time)}
+                    <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+                    Sesi Aktif Sejak {formatTimeId(room.current_user_session.check_in_time)}
                   </div>
                   <h3 className="font-bold text-gray-900 mb-2">Kamu sedang di ruangan ini</h3>
                   <p className="text-sm text-gray-500 mb-6">
                     Jangan lupa akhiri sesi saat kamu meninggalkan ruangan agar status kapasitas tetap akurat.
                   </p>
-                  <button
-                    onClick={handleCheckout}
-                    disabled={checkoutLoading}
-                    className="w-full bg-red-600 text-white font-bold py-3 rounded-xl hover:bg-red-700 disabled:opacity-60 transition flex justify-center items-center gap-2 cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    {checkoutLoading ? 'Memproses...' : 'Check-out / Keluar Ruangan'}
-                  </button>
+                  <div className="space-y-2.5">
+                    <button
+                      onClick={handleCheckout}
+                      disabled={checkoutLoading}
+                      className="w-full bg-red-600 text-white font-bold py-3 rounded-xl hover:bg-red-700 disabled:opacity-60 transition flex justify-center items-center gap-2 cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      {checkoutLoading ? 'Memproses...' : 'Check-out / Keluar Ruangan'}
+                    </button>
+                    <Link
+                      to="/sesi"
+                      className="w-full bg-gray-100 text-gray-700 font-semibold py-2.5 rounded-xl hover:bg-gray-200 transition flex justify-center items-center gap-2 text-sm"
+                    >
+                      <Clock className="w-4 h-4" />
+                      Kelola di Sesi Belajar
+                    </Link>
+                  </div>
                 </>
               ) : (
                 <>
@@ -416,7 +408,7 @@ export default function RoomDetail() {
                     Datang ke ruangan ini, aktifkan GPS (radius maks. {room.radius_tolerance || 20}m), lalu pindai QR Code untuk check-in.
                   </p>
                   <Link
-                    to="/scan"
+                    to={`/scan?roomId=${room.id}`}
                     className="w-full bg-blue-600 text-white font-bold py-3 rounded-xl hover:bg-blue-700 transition flex justify-center items-center gap-2"
                   >
                     <QrCode className="w-4 h-4" />

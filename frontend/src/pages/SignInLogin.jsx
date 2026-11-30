@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { Mail, Lock, User, ArrowRight } from 'lucide-react';
@@ -38,7 +38,7 @@ export default function Auth() {
         localStorage.setItem("user", JSON.stringify(data.user));
         navigate('/');
       }
-    } catch (err) {
+    } catch {
       setPesanError('Gagal terhubung ke server');
     }
   };

@@ -1,4 +1,4 @@
-import React, { useState, useEffect} from 'react';
+import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Compass, Users, QrCode, Clock, User, LogOut } from 'lucide-react';
 
@@ -7,21 +7,20 @@ export default function Sidebar() {
   const navigate = useNavigate();
   const pathSaatIni = location.pathname;
 
-  const [userData, setUserData] = useState({ name: 'Mahasiswa' });
-
-  useEffect(() => {
+  const [userData] = useState(() => {
     const dataSimpanan = localStorage.getItem('user');
     if (dataSimpanan) {
       try {
         const parsed = JSON.parse(dataSimpanan);
-        if (parsed && (parsed.name || parsed.nama)){
-          setUserData(parsed);
+        if (parsed && (parsed.name || parsed.nama)) {
+          return parsed;
         }
-      } catch(e){
-        console.error("Gagal membaca data user", e);
+      } catch (e) {
+        console.error('Gagal membaca data user', e);
       }
     }
-  }, []);
+    return { name: 'Mahasiswa' };
+  });
 
   const handleLogout = () => {
     localStorage.removeItem("user");

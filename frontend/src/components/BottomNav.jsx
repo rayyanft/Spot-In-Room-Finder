@@ -1,4 +1,3 @@
-import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Compass, Users, QrCode, Clock, User } from 'lucide-react';
 

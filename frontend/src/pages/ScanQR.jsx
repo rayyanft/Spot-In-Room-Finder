@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Html5Qrcode } from 'html5-qrcode';
 import {
   QrCode,
@@ -14,6 +14,7 @@ import {
   LogOut,
   ExternalLink,
 } from 'lucide-react';
+import { API_BASE_URL, getStoredUser } from '../lib/spotInHelpers';
 
 function extractQrCode(rawText) {
   const trimmed = String(rawText || '').trim();
@@ -30,18 +31,47 @@ function extractQrCode(rawText) {
   return trimmed;
 }
 
+function getGeolocationErrorMessage(err) {
+  if (err?.code === 1) {
+    return 'Izin lokasi ditolak. Aktifkan izin lokasi di browser untuk check-in.';
+  }
+  if (err?.code === 2) {
+    return 'Sinyal GPS tidak tersedia. Pastikan GPS perangkat aktif.';
+  }
+  if (err?.code === 3) {
+    return 'Waktu permintaan GPS habis. Coba perbarui lokasi lagi.';
+  }
+  return 'Gagal mendapatkan lokasi GPS.';
+}
+
+async function cleanupScannerInstance(scanner) {
+  if (!scanner) return;
+  try {
+    if (scanner.isScanning) {
+      await scanner.stop();
+    }
+    await Promise.resolve(scanner.clear());
+  } catch (err) {
+    console.error('Gagal menghentikan kamera:', err);
+  }
+}
+
 export default function ScanQR() {
-  const [mode, setMode] = useState('camera'); // 'camera' | 'manual'
-  const [manualCode, setManualCode] = useState('');
+  const [searchParams] = useSearchParams();
+  const initialRoomId = searchParams.get('roomId') || '';
+
+  const [mode, setMode] = useState(initialRoomId ? 'manual' : 'camera'); // 'camera' | 'manual'
+  const [manualCode, setManualCode] = useState(initialRoomId);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState('');
 
+  const hasGeolocation = typeof navigator !== 'undefined' && Boolean(navigator.geolocation);
   const [gps, setGps] = useState({
-    loading: true,
+    loading: hasGeolocation,
     latitude: null,
     longitude: null,
     accuracy: null,
-    error: '',
+    error: hasGeolocation ? '' : 'Browser kamu tidak mendukung GPS / Geolocation.',
   });
 
   const [activeSession, setActiveSession] = useState(null);
@@ -57,18 +87,13 @@ export default function ScanQR() {
   const scannerRef = useRef(null);
   const isProcessingScanRef = useRef(false);
 
-  const storedUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('user'));
-    } catch {
-      return null;
-    }
-  })();
+  const storedUser = getStoredUser();
+  const userId = storedUser?.id;
 
   const fetchActiveSession = useCallback(async () => {
-    if (!storedUser?.id) return;
+    if (!userId) return;
     try {
-      const res = await fetch(`http://localhost:5000/api/sessions/active/${storedUser.id}`);
+      const res = await fetch(`${API_BASE_URL}/api/sessions/active/${userId}`);
       if (res.ok) {
         const data = await res.json();
         setActiveSession(data.session || null);
@@ -76,7 +101,7 @@ export default function ScanQR() {
     } catch (err) {
       console.error('Gagal cek sesi aktif:', err);
     }
-  }, [storedUser?.id]);
+  }, [userId]);
 
   const requestLocation = useCallback(() => {
     return new Promise((resolve, reject) => {
@@ -100,14 +125,7 @@ export default function ScanQR() {
           resolve(coords);
         },
         (err) => {
-          let msg = 'Gagal mendapatkan lokasi GPS.';
-          if (err.code === 1) {
-            msg = 'Izin lokasi ditolak. Aktifkan izin lokasi di browser untuk check-in.';
-          } else if (err.code === 2) {
-            msg = 'Sinyal GPS tidak tersedia. Pastikan GPS perangkat aktif.';
-          } else if (err.code === 3) {
-            msg = 'Waktu permintaan GPS habis. Coba perbarui lokasi lagi.';
-          }
+          const msg = getGeolocationErrorMessage(err);
           setGps({ loading: false, latitude: null, longitude: null, accuracy: null, error: msg });
           reject(new Error(msg));
         },
@@ -121,17 +139,9 @@ export default function ScanQR() {
   }, []);
 
   const stopCamera = useCallback(async () => {
-    if (scannerRef.current) {
-      try {
-        if (scannerRef.current.isScanning) {
-          await scannerRef.current.stop();
-        }
-        await scannerRef.current.clear();
-      } catch (err) {
-        console.error('Gagal menghentikan kamera:', err);
-      }
-      scannerRef.current = null;
-    }
+    const scanner = scannerRef.current;
+    scannerRef.current = null;
+    await cleanupScannerInstance(scanner);
     setCameraActive(false);
   }, []);
 
@@ -148,7 +158,7 @@ export default function ScanQR() {
         return;
       }
 
-      if (!storedUser?.id) {
+      if (!userId) {
         setStatus({
           loading: false,
           error: 'Sesi login tidak ditemukan. Silakan login ulang.',
@@ -174,11 +184,11 @@ export default function ScanQR() {
       }
 
       try {
-        const response = await fetch('http://localhost:5000/api/checkin', {
+        const response = await fetch(`${API_BASE_URL}/api/checkin`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            user_id: storedUser.id,
+            user_id: userId,
             qr_token: code,
             latitude: coords.latitude,
             longitude: coords.longitude,
@@ -216,7 +226,7 @@ export default function ScanQR() {
         });
       }
     },
-    [storedUser?.id, requestLocation, fetchActiveSession]
+    [userId, requestLocation, fetchActiveSession]
   );
 
   const startCamera = useCallback(async () => {
@@ -231,7 +241,14 @@ export default function ScanQR() {
 
       await html5QrCode.start(
         { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 240, height: 240 } },
+        {
+          fps: 10,
+          qrbox: (viewfinderWidth, viewfinderHeight) => {
+            const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+            const size = Math.max(150, Math.min(240, Math.floor(minEdge * 0.7)));
+            return { width: size, height: size };
+          },
+        },
         async (decodedText) => {
           if (isProcessingScanRef.current) return;
           isProcessingScanRef.current = true;
@@ -256,13 +273,58 @@ export default function ScanQR() {
   }, [stopCamera, submitCheckIn]);
 
   useEffect(() => {
-    fetchActiveSession();
-    requestLocation().catch(() => {});
+    let cancelled = false;
+
+    if (userId) {
+      fetch(`${API_BASE_URL}/api/sessions/active/${userId}`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (!cancelled && data) {
+            setActiveSession(data.session || null);
+          }
+        })
+        .catch((err) => {
+          console.error('Gagal cek sesi aktif:', err);
+        });
+    }
+
+    if (hasGeolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          if (cancelled) return;
+          setGps({
+            loading: false,
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            accuracy: Math.round(position.coords.accuracy),
+            error: '',
+          });
+        },
+        (err) => {
+          if (cancelled) return;
+          setGps({
+            loading: false,
+            latitude: null,
+            longitude: null,
+            accuracy: null,
+            error: getGeolocationErrorMessage(err),
+          });
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 12000,
+          maximumAge: 0,
+        }
+      );
+    }
 
     return () => {
-      stopCamera();
+      cancelled = true;
+      const scanner = scannerRef.current;
+      scannerRef.current = null;
+      cleanupScannerInstance(scanner);
     };
-  }, [fetchActiveSession, requestLocation, stopCamera]);
+  }, [userId, hasGeolocation]);
 
   const handleModeChange = async (nextMode) => {
     if (nextMode !== 'camera') {
@@ -278,17 +340,18 @@ export default function ScanQR() {
   };
 
   const handleCheckout = async () => {
-    if (!activeSession) return;
+    if (!activeSession || !userId) return;
     setCheckoutLoading(true);
     setStatus({ loading: false, error: '', success: '', checkedInRoomId: null });
 
     try {
-      const response = await fetch('http://localhost:5000/api/checkout', {
+      const response = await fetch(`${API_BASE_URL}/api/checkout`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          user_id: storedUser?.id,
+          user_id: userId,
           session_id: activeSession.id,
+          reason: 'manual',
         }),
       });
       const data = await response.json();
@@ -351,8 +414,8 @@ export default function ScanQR() {
                 gps.error
                   ? 'bg-red-50 text-red-600'
                   : gps.latitude !== null
-                  ? 'bg-green-50 text-green-600'
-                  : 'bg-blue-50 text-blue-600'
+                    ? 'bg-green-50 text-green-600'
+                    : 'bg-blue-50 text-blue-600'
               }`}
             >
               <MapPin className="w-5 h-5" />

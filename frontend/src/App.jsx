@@ -1,16 +1,16 @@
-import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import MainLayout from './components/MainLayout';
 import ExploreRooms from './pages/ExploreRooms';
 import RoomDetail from './pages/RoomDetail';
-import Auth from './pages/SignInLogin'; 
+import Auth from './pages/SignInLogin';
 import ScanQR from './pages/ScanQR';
 import RadarTeman from './pages/RadarTeman';
+import StudySession from './pages/StudySession';
 
-function ProtectedRoute({children}){
-  const user = localStorage.getItem("user");
-  if (!user){
-    return<Navigate to="/login" replace/>;
+function ProtectedRoute({ children }) {
+  const user = localStorage.getItem('user');
+  if (!user) {
+    return <Navigate to="/login" replace />;
   }
   return children;
 }
@@ -21,18 +21,22 @@ export default function App() {
       <Routes>
         <Route path="/login" element={<Auth />} />
 
-        <Route path="/*" element={
-          <ProtectedRoute>
-            <MainLayout>
-              <Routes>
-                <Route path="/" element={<ExploreRooms/>} />
-                <Route path="/room/:id" element={<RoomDetail/>} />
-                <Route path="/radar" element={<RadarTeman/>} />
-                <Route path="/scan" element={<ScanQR/>} />
-              </Routes>
-            </MainLayout>
-          </ProtectedRoute>
-        } />
+        <Route
+          path="/*"
+          element={
+            <ProtectedRoute>
+              <MainLayout>
+                <Routes>
+                  <Route path="/" element={<ExploreRooms />} />
+                  <Route path="/room/:id" element={<RoomDetail />} />
+                  <Route path="/radar" element={<RadarTeman />} />
+                  <Route path="/scan" element={<ScanQR />} />
+                  <Route path="/sesi" element={<StudySession />} />
+                </Routes>
+              </MainLayout>
+            </ProtectedRoute>
+          }
+        />
       </Routes>
     </BrowserRouter>
   );

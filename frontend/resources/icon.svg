@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Placeholder App Icon matching Spot-In existing lettermark (Sidebar.jsx / SignInLogin.jsx) -->
+  <rect width="1024" height="1024" rx="224" fill="#2563eb" />
+  <text
+    x="512"
+    y="680"
+    text-anchor="middle"
+    font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    font-size="560"
+    font-weight="900"
+    fill="#ffffff"
+  >S</text>
+</svg>

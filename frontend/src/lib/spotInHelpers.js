@@ -1,7 +1,71 @@
-export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+import { Capacitor } from '@capacitor/core';
+
+export const CUSTOM_API_STORAGE_KEY = 'spotin_api_base_url';
+export const CACHED_ROOMS_STORAGE_KEY = 'spotin_cached_rooms';
+
+function normalizeBaseUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/\/+$/, '');
+}
+
+export function getDefaultApiBaseUrl() {
+  const envUrl = normalizeBaseUrl(import.meta.env.VITE_API_URL);
+  if (envUrl) return envUrl;
+
+  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+    return 'http://10.0.2.2:5000';
+  }
+
+  return 'http://localhost:5000';
+}
+
+export function getCustomApiBaseUrl() {
+  try {
+    return normalizeBaseUrl(localStorage.getItem(CUSTOM_API_STORAGE_KEY));
+  } catch {
+    return '';
+  }
+}
+
+export function getApiBaseUrl() {
+  return getCustomApiBaseUrl() || getDefaultApiBaseUrl();
+}
+
+export function setCustomApiBaseUrl(nextUrl) {
+  const normalized = normalizeBaseUrl(nextUrl);
+  if (!normalized) {
+    localStorage.removeItem(CUSTOM_API_STORAGE_KEY);
+  } else {
+    localStorage.setItem(CUSTOM_API_STORAGE_KEY, normalized);
+  }
+  window.dispatchEvent(new Event('spotin-api-url-updated'));
+  return getApiBaseUrl();
+}
+
+export function buildApiUrl(path = '') {
+  const cleanPath = String(path || '').startsWith('/') ? path : `/${path}`;
+  return `${getApiBaseUrl()}${cleanPath}`;
+}
+
+export const API_BASE_URL = getApiBaseUrl();
 
 export const FALLBACK_ROOM_IMAGE =
   'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&q=80&w=1200';
+
+export function haversineMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 export function getStoredUser() {
   const raw = localStorage.getItem('user');

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2732 2732" width="2732" height="2732">
+  <!-- Placeholder Splash Screen matching Spot-In existing blue panel (#1d4ed8) and lettermark -->
+  <rect width="2732" height="2732" fill="#1d4ed8" />
+  <rect x="1156" y="1020" width="420" height="420" rx="96" fill="#ffffff" />
+  <text
+    x="1366"
+    y="1325"
+    text-anchor="middle"
+    font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    font-size="250"
+    font-weight="900"
+    fill="#1d4ed8"
+  >S</text>
+  <text
+    x="1366"
+    y="1580"
+    text-anchor="middle"
+    font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    font-size="96"
+    font-weight="700"
+    fill="#ffffff"
+  >Spot-In</text>
+  <text
+    x="1366"
+    y="1675"
+    text-anchor="middle"
+    font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+    font-size="44"
+    font-weight="500"
+    fill="#dbeafe"
+  >[PLACEHOLDER SPLASH] Room &amp; People Finder</text>
+</svg>

@@ -1,21 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair, Building2 } from 'lucide-react';
-
-export function haversineMeters(lat1, lon1, lat2, lon2) {
-  const R = 6371000;
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) *
-      Math.cos(toRad(lat2)) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
+import { haversineMeters } from '../lib/spotInHelpers';
 
 const DEFAULT_CENTER = [-7.2845, 112.7963]; // Kampus ITS
 
@@ -46,7 +33,6 @@ export default function LocationMap({ userLocation, rooms = [] }) {
   const layerGroupRef = useRef(null);
   const hasFittedRef = useRef(false);
 
-  // Inisialisasi instance Leaflet sekali saja
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -64,7 +50,16 @@ export default function LocationMap({ userLocation, rooms = [] }) {
     layerGroupRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        map.invalidateSize();
+      });
+      resizeObserver.observe(containerRef.current);
+    }
+
     return () => {
+      resizeObserver?.disconnect();
       map.remove();
       mapRef.current = null;
       layerGroupRef.current = null;
@@ -72,7 +67,6 @@ export default function LocationMap({ userLocation, rooms = [] }) {
     };
   }, []);
 
-  // Update marker posisi user, lingkaran akurasi, dan radius ruangan
   useEffect(() => {
     const map = mapRef.current;
     const group = layerGroupRef.current;
@@ -85,7 +79,6 @@ export default function LocationMap({ userLocation, rooms = [] }) {
       userLocation.latitude !== null &&
       userLocation.longitude !== null;
 
-    // Gambar semua ruangan + radius 20m-nya
     rooms.forEach((room) => {
       const rLat = Number(room.latitude);
       const rLon = Number(room.longitude);
@@ -94,8 +87,8 @@ export default function LocationMap({ userLocation, rooms = [] }) {
 
       const distText = hasUser
         ? `<br/><span style="color:#4b5563;">Jarak dari kamu: <b>${Math.round(
-            haversineMeters(userLocation.latitude, userLocation.longitude, rLat, rLon)
-          )}m</b></span>`
+          haversineMeters(userLocation.latitude, userLocation.longitude, rLat, rLon)
+        )}m</b></span>`
         : '';
 
       L.circle([rLat, rLon], {
@@ -113,7 +106,6 @@ export default function LocationMap({ userLocation, rooms = [] }) {
         .addTo(group);
     });
 
-    // Gambar posisi user + lingkaran akurasi GPS
     if (hasUser) {
       const uLat = userLocation.latitude;
       const uLon = userLocation.longitude;
@@ -168,42 +160,40 @@ export default function LocationMap({ userLocation, rooms = [] }) {
   };
 
   return (
-    <div className="relative rounded-2xl overflow-hidden border border-gray-200 bg-gray-100">
+    <div className="relative isolate z-0 rounded-2xl overflow-hidden border border-gray-200 bg-gray-100">
       <div ref={containerRef} className="w-full h-60 md:h-64 z-0" />
 
-      {/* Tombol Fokus Cepat di Pojok Kanan Atas */}
-      <div className="absolute top-3 right-3 z-[400] flex flex-col gap-1.5">
+      <div className="absolute top-2.5 right-2.5 z-[400] flex flex-col gap-1.5">
         {userLocation?.latitude != null && (
           <button
             type="button"
             onClick={focusUser}
-            className="bg-white/95 hover:bg-white text-gray-700 hover:text-blue-600 px-2.5 py-1.5 rounded-xl shadow-sm border border-gray-200 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition"
+            className="min-h-11 bg-white/95 hover:bg-white active:scale-95 text-gray-700 hover:text-blue-600 px-3 py-2 rounded-xl shadow-sm border border-gray-200 text-xs font-semibold flex items-center gap-1.5 transition"
           >
-            <Crosshair className="w-3.5 h-3.5 text-blue-600" />
-            Posisi Saya
+            <Crosshair className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+            <span>Posisi Saya</span>
           </button>
         )}
         {rooms.length > 0 && (
           <button
             type="button"
             onClick={focusRooms}
-            className="bg-white/95 hover:bg-white text-gray-700 hover:text-emerald-600 px-2.5 py-1.5 rounded-xl shadow-sm border border-gray-200 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition"
+            className="min-h-11 bg-white/95 hover:bg-white active:scale-95 text-gray-700 hover:text-emerald-600 px-3 py-2 rounded-xl shadow-sm border border-gray-200 text-xs font-semibold flex items-center gap-1.5 transition"
           >
-            <Building2 className="w-3.5 h-3.5 text-emerald-600" />
-            Ruangan ITS
+            <Building2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+            <span>Ruangan ITS</span>
           </button>
         )}
       </div>
 
-      {/* Legenda Mini di Pojok Kiri Bawah */}
-      <div className="absolute bottom-2.5 left-2.5 z-[400] bg-white/90 backdrop-blur-sm px-2.5 py-1.5 rounded-xl border border-gray-200 text-[10px] text-gray-600 flex items-center gap-3 shadow-xs">
+      <div className="absolute bottom-2.5 left-2.5 right-2.5 sm:right-auto z-[400] bg-white/90 backdrop-blur-sm px-2.5 py-1.5 rounded-xl border border-gray-200 text-[10px] text-gray-600 flex flex-wrap items-center gap-x-3 gap-y-1 shadow-xs w-fit max-w-full">
         <span className="inline-flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block"></span>
-          Posisi Kamu
+          <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block shrink-0" />
+          <span>Posisi Kamu</span>
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block"></span>
-          Ruangan (Radius 20m)
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block shrink-0" />
+          <span>Ruangan (Radius 20m)</span>
         </span>
       </div>
     </div>

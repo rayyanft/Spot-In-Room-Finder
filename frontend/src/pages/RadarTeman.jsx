@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Users,
   Search,
@@ -15,17 +15,17 @@ import {
   ArrowRight,
   Radio,
 } from 'lucide-react';
-
-function formatTime(isoString) {
-  if (!isoString) return '';
-  return new Date(isoString).toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
+import {
+  apiFetch,
+  getStoredUser,
+  formatTimeId,
+  makeAvatarUrl,
+} from '../lib/spotInHelpers';
 
 export default function RadarTeman() {
-  const [activeTab, setActiveTab] = useState('radar'); // 'radar' | 'requests' | 'search'
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab');
+  const activeTab = ['radar', 'requests', 'search'].includes(rawTab) ? rawTab : 'radar';
   const [friends, setFriends] = useState([]);
   const [incoming, setIncoming] = useState([]);
   const [outgoing, setOutgoing] = useState([]);
@@ -39,32 +39,34 @@ export default function RadarTeman() {
   const [feedback, setFeedback] = useState({ type: '', text: '' });
   const [busyId, setBusyId] = useState(null);
 
-  const storedUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem('user'));
-    } catch {
-      return null;
-    }
-  })();
+  const storedUser = getStoredUser();
+  const userId = storedUser?.id;
 
-  const showFeedback = (type, text) => {
+  const showFeedback = useCallback((type, text) => {
     setFeedback({ type, text });
     setTimeout(() => {
       setFeedback((prev) => (prev.text === text ? { type: '', text: '' } : prev));
     }, 4000);
+  }, []);
+
+  const switchTab = (tab) => {
+    if (tab === 'radar') {
+      setSearchParams({});
+    } else {
+      setSearchParams({ tab });
+    }
   };
 
   const fetchRadar = useCallback(
     async (silent = false) => {
-      if (!storedUser?.id) {
+      if (!userId) {
         setLoading(false);
         return;
       }
       if (!silent) setRefreshing(true);
       try {
-        const res = await fetch(`http://localhost:5000/api/friends/radar/${storedUser.id}`);
-        const data = await res.json();
-        if (res.ok) {
+        const { response, data } = await apiFetch(`/api/friends/radar/${userId}`);
+        if (response.ok) {
           setFriends(data.friends || []);
           setIncoming(data.incoming_requests || []);
           setOutgoing(data.outgoing_requests || []);
@@ -78,21 +80,17 @@ export default function RadarTeman() {
         setRefreshing(false);
       }
     },
-    [storedUser?.id]
+    [userId, showFeedback]
   );
 
   const fetchSearchUsers = useCallback(
     async (queryText = '') => {
-      if (!storedUser?.id) return;
+      if (!userId) return;
       setSearchLoading(true);
       try {
-        const params = new URLSearchParams({
-          q: queryText,
-          user_id: storedUser.id,
-        });
-        const res = await fetch(`http://localhost:5000/api/users/search?${params.toString()}`);
-        const data = await res.json();
-        if (res.ok) {
+        const params = new URLSearchParams({ q: queryText });
+        const { response, data } = await apiFetch(`/api/users/search?${params.toString()}`);
+        if (response.ok) {
           setSearchResults(data.users || []);
         }
       } catch {
@@ -101,22 +99,21 @@ export default function RadarTeman() {
         setSearchLoading(false);
       }
     },
-    [storedUser?.id]
+    [userId, showFeedback]
   );
 
   useEffect(() => {
     let cancelled = false;
 
     const loadSilent = async () => {
-      if (!storedUser?.id) {
+      if (!userId) {
         if (!cancelled) setLoading(false);
         return;
       }
       try {
-        const res = await fetch(`http://localhost:5000/api/friends/radar/${storedUser.id}`);
-        const data = await res.json();
+        const { response, data } = await apiFetch(`/api/friends/radar/${userId}`);
         if (!cancelled) {
-          if (res.ok) {
+          if (response.ok) {
             setFriends(data.friends || []);
             setIncoming(data.incoming_requests || []);
             setOutgoing(data.outgoing_requests || []);
@@ -137,7 +134,7 @@ export default function RadarTeman() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [storedUser?.id]);
+  }, [userId, showFeedback]);
 
   useEffect(() => {
     if (activeTab === 'search') {
@@ -149,19 +146,18 @@ export default function RadarTeman() {
   }, [activeTab, searchQuery, fetchSearchUsers]);
 
   const handleSendRequest = async (targetUserId) => {
-    if (!storedUser?.id) return;
+    if (!userId) return;
     setBusyId(targetUserId);
     try {
-      const res = await fetch('http://localhost:5000/api/friends/request', {
+      const { response, data } = await apiFetch('/api/friends/request', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: storedUser.id, target_user_id: targetUserId }),
+        body: JSON.stringify({ target_user_id: targetUserId }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (!response.ok) {
         showFeedback('error', data.error || 'Gagal mengirim permintaan.');
       } else {
         showFeedback('success', data.pesan || 'Permintaan pertemanan terkirim!');
+        window.dispatchEvent(new Event('spotin-friends-updated'));
         await Promise.all([fetchRadar(true), fetchSearchUsers(searchQuery)]);
       }
     } catch {
@@ -172,19 +168,18 @@ export default function RadarTeman() {
   };
 
   const handleRespond = async (friendshipId, action) => {
-    if (!storedUser?.id) return;
+    if (!userId) return;
     setBusyId(friendshipId);
     try {
-      const res = await fetch('http://localhost:5000/api/friends/respond', {
+      const { response, data } = await apiFetch('/api/friends/respond', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ friendship_id: friendshipId, user_id: storedUser.id, action }),
+        body: JSON.stringify({ friendship_id: friendshipId, action }),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      if (!response.ok) {
         showFeedback('error', data.error || 'Gagal memproses permintaan.');
       } else {
         showFeedback('success', data.pesan);
+        window.dispatchEvent(new Event('spotin-friends-updated'));
         await fetchRadar(true);
         if (activeTab === 'search') {
           await fetchSearchUsers(searchQuery);
@@ -198,18 +193,17 @@ export default function RadarTeman() {
   };
 
   const handleRemoveFriendship = async (friendshipId, label = 'Pertemanan dihapus.') => {
-    if (!storedUser?.id) return;
+    if (!userId) return;
     setBusyId(friendshipId);
     try {
-      const res = await fetch(
-        `http://localhost:5000/api/friends/${friendshipId}?user_id=${encodeURIComponent(storedUser.id)}`,
-        { method: 'DELETE' }
-      );
-      const data = await res.json();
-      if (!res.ok) {
+      const { response, data } = await apiFetch(`/api/friends/${friendshipId}`, {
+        method: 'DELETE',
+      });
+      if (!response.ok) {
         showFeedback('error', data.error || 'Gagal menghapus data pertemanan.');
       } else {
         showFeedback('success', label);
+        window.dispatchEvent(new Event('spotin-friends-updated'));
         await fetchRadar(true);
         if (activeTab === 'search') {
           await fetchSearchUsers(searchQuery);
@@ -227,7 +221,6 @@ export default function RadarTeman() {
   return (
     <div className="min-h-screen bg-gray-50 p-4 md:p-8 pb-24 md:pb-8">
       <div className="max-w-5xl mx-auto space-y-6">
-        {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-full mb-2">
@@ -239,6 +232,7 @@ export default function RadarTeman() {
             </p>
           </div>
           <button
+            type="button"
             onClick={() => fetchRadar(false)}
             disabled={refreshing}
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white border border-gray-200 text-gray-700 text-sm font-semibold rounded-xl hover:bg-gray-50 hover:text-blue-600 transition cursor-pointer w-fit"
@@ -250,21 +244,20 @@ export default function RadarTeman() {
 
         {/* Ringkasan Statistik */}
         <div className="grid grid-cols-3 gap-3 md:gap-4">
-          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-sm">
+          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs">
             <p className="text-xs text-gray-500 font-medium">Sedang di Ruangan</p>
             <p className="text-2xl font-black text-green-600 mt-1">{onlineFriendsCount}</p>
           </div>
-          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-sm">
+          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs">
             <p className="text-xs text-gray-500 font-medium">Total Teman</p>
             <p className="text-2xl font-black text-gray-900 mt-1">{friends.length}</p>
           </div>
-          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-sm">
+          <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-xs">
             <p className="text-xs text-gray-500 font-medium">Permintaan Masuk</p>
             <p className="text-2xl font-black text-blue-600 mt-1">{incoming.length}</p>
           </div>
         </div>
 
-        {/* Feedback Toast */}
         {feedback.text && (
           <div
             className={`p-3.5 rounded-2xl text-sm font-medium border ${
@@ -278,12 +271,13 @@ export default function RadarTeman() {
         )}
 
         {/* Navigasi Tab */}
-        <div className="bg-white p-1.5 rounded-2xl border border-gray-100 shadow-sm grid grid-cols-3 gap-1.5">
+        <div className="bg-white p-1.5 rounded-2xl border border-gray-100 shadow-xs grid grid-cols-3 gap-1.5">
           <button
-            onClick={() => setActiveTab('radar')}
+            type="button"
+            onClick={() => switchTab('radar')}
             className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               activeTab === 'radar'
-                ? 'bg-blue-600 text-white shadow-sm'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'text-gray-600 hover:bg-gray-50'
             }`}
           >
@@ -291,10 +285,11 @@ export default function RadarTeman() {
             <span>Teman ({friends.length})</span>
           </button>
           <button
-            onClick={() => setActiveTab('requests')}
+            type="button"
+            onClick={() => switchTab('requests')}
             className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               activeTab === 'requests'
-                ? 'bg-blue-600 text-white shadow-sm'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'text-gray-600 hover:bg-gray-50'
             }`}
           >
@@ -311,10 +306,11 @@ export default function RadarTeman() {
             )}
           </button>
           <button
-            onClick={() => setActiveTab('search')}
+            type="button"
+            onClick={() => switchTab('search')}
             className={`py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               activeTab === 'search'
-                ? 'bg-blue-600 text-white shadow-sm'
+                ? 'bg-blue-600 text-white shadow-xs'
                 : 'text-gray-600 hover:bg-gray-50'
             }`}
           >
@@ -323,12 +319,12 @@ export default function RadarTeman() {
           </button>
         </div>
 
-        {/* ================= TAB 1: RADAR LIVE TEMAN ================= */}
+        {/* TAB 1: RADAR LIVE TEMAN */}
         {activeTab === 'radar' && (
-          <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-5 md:p-6">
+          <div className="bg-white rounded-3xl border border-gray-100 shadow-xs p-5 md:p-6">
             {loading ? (
               <div className="flex justify-center py-12">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
               </div>
             ) : friends.length === 0 ? (
               <div className="text-center py-12">
@@ -338,7 +334,8 @@ export default function RadarTeman() {
                   Tambahkan teman kampusmu supaya kamu bisa langsung tahu mereka sedang belajar di ruangan mana.
                 </p>
                 <button
-                  onClick={() => setActiveTab('search')}
+                  type="button"
+                  onClick={() => switchTab('search')}
                   className="px-5 py-2.5 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 transition inline-flex items-center gap-2 cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4" /> Cari Teman Sekarang
@@ -358,7 +355,7 @@ export default function RadarTeman() {
                     <div className="flex items-center gap-3.5">
                       <div className="relative shrink-0">
                         <img
-                          src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(friend.name)}`}
+                          src={makeAvatarUrl(friend.name)}
                           alt={friend.name}
                           className="w-12 h-12 rounded-full bg-blue-50 border border-gray-100"
                         />
@@ -380,11 +377,11 @@ export default function RadarTeman() {
                             </span>
                             <span className="inline-flex items-center gap-1 text-[11px] text-gray-500">
                               <Clock className="w-3 h-3" />
-                              Sejak {formatTime(friend.current_room.check_in_time)}
+                              Sejak {formatTimeId(friend.current_room.check_in_time)}
                             </span>
                           </div>
                         ) : (
-                          <p className="text-xs text-gray-400 mt-1">Sedang tidak check-in di ruangan</p>
+                          <p className="text-xs text-gray-400 mt-1">Sedang tidak terlihat di ruangan</p>
                         )}
                       </div>
                     </div>
@@ -399,6 +396,7 @@ export default function RadarTeman() {
                         </Link>
                       )}
                       <button
+                        type="button"
                         onClick={() =>
                           handleRemoveFriendship(
                             friend.friendship_id,
@@ -419,11 +417,10 @@ export default function RadarTeman() {
           </div>
         )}
 
-        {/* ================= TAB 2: PERMINTAAN PERTEMANAN ================= */}
+        {/* TAB 2: PERMINTAAN PERTEMANAN */}
         {activeTab === 'requests' && (
           <div className="space-y-6">
-            {/* Permintaan Masuk */}
-            <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-5 md:p-6">
+            <div className="bg-white rounded-3xl border border-gray-100 shadow-xs p-5 md:p-6">
               <h2 className="text-base font-bold text-gray-900 mb-4">
                 Permintaan Masuk ({incoming.length})
               </h2>
@@ -440,7 +437,7 @@ export default function RadarTeman() {
                     >
                       <div className="flex items-center gap-3">
                         <img
-                          src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(req.name)}`}
+                          src={makeAvatarUrl(req.name)}
                           alt={req.name}
                           className="w-10 h-10 rounded-full bg-blue-50"
                         />
@@ -451,6 +448,7 @@ export default function RadarTeman() {
                       </div>
                       <div className="flex items-center gap-2 self-end sm:self-center">
                         <button
+                          type="button"
                           onClick={() => handleRespond(req.friendship_id, 'accept')}
                           disabled={busyId === req.friendship_id}
                           className="px-3.5 py-2 bg-blue-600 text-white text-xs font-bold rounded-xl hover:bg-blue-700 disabled:opacity-60 transition inline-flex items-center gap-1 cursor-pointer"
@@ -458,6 +456,7 @@ export default function RadarTeman() {
                           <Check className="w-3.5 h-3.5" /> Terima
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleRespond(req.friendship_id, 'reject')}
                           disabled={busyId === req.friendship_id}
                           className="px-3.5 py-2 bg-gray-100 text-gray-700 text-xs font-bold rounded-xl hover:bg-red-50 hover:text-red-600 disabled:opacity-60 transition inline-flex items-center gap-1 cursor-pointer"
@@ -471,8 +470,7 @@ export default function RadarTeman() {
               )}
             </div>
 
-            {/* Permintaan Keluar */}
-            <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-5 md:p-6">
+            <div className="bg-white rounded-3xl border border-gray-100 shadow-xs p-5 md:p-6">
               <h2 className="text-base font-bold text-gray-900 mb-4">
                 Permintaan Terkirim ({outgoing.length})
               </h2>
@@ -489,7 +487,7 @@ export default function RadarTeman() {
                     >
                       <div className="flex items-center gap-3">
                         <img
-                          src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(req.name)}`}
+                          src={makeAvatarUrl(req.name)}
                           alt={req.name}
                           className="w-10 h-10 rounded-full bg-gray-100"
                         />
@@ -499,6 +497,7 @@ export default function RadarTeman() {
                         </div>
                       </div>
                       <button
+                        type="button"
                         onClick={() =>
                           handleRemoveFriendship(
                             req.friendship_id,
@@ -518,23 +517,23 @@ export default function RadarTeman() {
           </div>
         )}
 
-        {/* ================= TAB 3: CARI TEMAN ================= */}
+        {/* TAB 3: CARI TEMAN */}
         {activeTab === 'search' && (
-          <div className="bg-white rounded-3xl border border-gray-100 shadow-sm p-5 md:p-6 space-y-5">
+          <div className="bg-white rounded-3xl border border-gray-100 shadow-xs p-5 md:p-6 space-y-5">
             <div className="relative">
               <Search className="absolute left-4 top-3.5 text-gray-400 w-5 h-5" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari teman berdasarkan nama atau email kampus..."
+                placeholder="Cari teman berdasarkan nama atau NRP/email kampus..."
                 className="w-full bg-gray-50 py-3 pl-12 pr-4 rounded-xl border border-gray-200 focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-100 outline-none text-sm transition"
               />
             </div>
 
             {searchLoading ? (
               <div className="flex justify-center py-8">
-                <div className="animate-spin rounded-full h-7 w-7 border-b-2 border-blue-600"></div>
+                <div className="animate-spin rounded-full h-7 w-7 border-b-2 border-blue-600" />
               </div>
             ) : searchResults.length === 0 ? (
               <p className="text-sm text-gray-500 text-center py-8 bg-gray-50 rounded-2xl">
@@ -549,7 +548,7 @@ export default function RadarTeman() {
                   >
                     <div className="flex items-center gap-3">
                       <img
-                        src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(user.name)}`}
+                        src={makeAvatarUrl(user.name)}
                         alt={user.name}
                         className="w-10 h-10 rounded-full bg-blue-50"
                       />
@@ -566,6 +565,7 @@ export default function RadarTeman() {
                         </span>
                       ) : user.friendship_status === 'pending_sent' ? (
                         <button
+                          type="button"
                           onClick={() =>
                             handleRemoveFriendship(
                               user.friendship_id,
@@ -579,6 +579,7 @@ export default function RadarTeman() {
                         </button>
                       ) : user.friendship_status === 'pending_received' ? (
                         <button
+                          type="button"
                           onClick={() => handleRespond(user.friendship_id, 'accept')}
                           disabled={busyId === user.friendship_id}
                           className="px-3.5 py-2 bg-green-600 text-white text-xs font-bold rounded-xl hover:bg-green-700 transition inline-flex items-center gap-1 cursor-pointer"
@@ -587,6 +588,7 @@ export default function RadarTeman() {
                         </button>
                       ) : (
                         <button
+                          type="button"
                           onClick={() => handleSendRequest(user.user_id)}
                           disabled={busyId === user.user_id}
                           className="px-3.5 py-2 bg-blue-600 text-white text-xs font-bold rounded-xl hover:bg-blue-700 disabled:opacity-60 transition inline-flex items-center gap-1.5 cursor-pointer"

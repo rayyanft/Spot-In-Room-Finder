@@ -1,9 +1,18 @@
+import { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Compass, Users, QrCode, Clock, User } from 'lucide-react';
+import { Compass, Users, QrCode, Clock, User, ShieldCheck } from 'lucide-react';
+import { getStoredUser, isAdminUser } from '../lib/spotInHelpers';
 
 export default function BottomNav() {
   const location = useLocation();
   const pathSaatIni = location.pathname;
+  const [isAdmin, setIsAdmin] = useState(() => isAdminUser());
+
+  useEffect(() => {
+    const sync = () => setIsAdmin(isAdminUser(getStoredUser()));
+    window.addEventListener('spotin-profile-updated', sync);
+    return () => window.removeEventListener('spotin-profile-updated', sync);
+  }, []);
 
   const menuItems = [
     { nama: 'Jelajah', rute: '/', ikon: Compass },
@@ -13,16 +22,23 @@ export default function BottomNav() {
     { nama: 'Profil', rute: '/profil', ikon: User },
   ];
 
+  if (isAdmin) {
+    menuItems.push({ nama: 'Admin', rute: '/admin', ikon: ShieldCheck });
+  }
+
   return (
-    <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-100 py-2 px-4 flex justify-around items-center z-50 md:hidden shadow-lg">
+    <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-100 py-2 px-2 flex justify-around items-center z-50 md:hidden shadow-lg">
       {menuItems.map((item) => {
         const Ikon = item.ikon;
-        const apakahAktif = pathSaatIni === item.rute;
+        const apakahAktif =
+          item.rute === '/'
+            ? pathSaatIni === '/' || pathSaatIni.startsWith('/room/')
+            : pathSaatIni === item.rute;
         return (
           <Link
-            key={item.nama}
+            key={item.rute}
             to={item.rute}
-            className={`flex flex-col items-center gap-1 ${
+            className={`flex flex-col items-center gap-1 px-2 py-0.5 rounded-lg ${
               apakahAktif ? 'text-blue-600 font-semibold' : 'text-gray-400'
             }`}
           >
@@ -31,6 +47,6 @@ export default function BottomNav() {
           </Link>
         );
       })}
-    </div>
+    </nav>
   );
 }

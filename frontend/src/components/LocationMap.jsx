@@ -1,21 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair, Building2 } from 'lucide-react';
-
-export function haversineMeters(lat1, lon1, lat2, lon2) {
-  const R = 6371000;
-  const toRad = (deg) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) *
-      Math.cos(toRad(lat2)) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
+import { haversineMeters } from '../lib/spotInHelpers';
 
 const DEFAULT_CENTER = [-7.2845, 112.7963]; // Kampus ITS
 
@@ -31,22 +18,25 @@ const userDotIcon = L.divIcon({
   iconAnchor: [9, 9],
 });
 
-const roomPinIcon = L.divIcon({
-  className: '',
-  html: `
-    <div style="width:14px;height:14px;border-radius:9999px;background:#059669;border:2.5px solid #ffffff;box-shadow:0 2px 5px rgba(0,0,0,0.3);"></div>
-  `,
-  iconSize: [14, 14],
-  iconAnchor: [7, 7],
-});
+function createRoomPinIcon(isTarget, isAvailable) {
+  const bg = !isAvailable ? '#6b7280' : isTarget ? '#d97706' : '#059669';
+  const size = isTarget ? 18 : 14;
+  return L.divIcon({
+    className: '',
+    html: `
+      <div style="width:${size}px;height:${size}px;border-radius:9999px;background:${bg};border:2.5px solid #ffffff;box-shadow:0 2px 5px rgba(0,0,0,0.35);"></div>
+    `,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+  });
+}
 
-export default function LocationMap({ userLocation, rooms = [] }) {
+export default function LocationMap({ userLocation, rooms = [], targetRoomId = null }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const layerGroupRef = useRef(null);
   const hasFittedRef = useRef(false);
 
-  // Inisialisasi instance Leaflet sekali saja
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -72,7 +62,6 @@ export default function LocationMap({ userLocation, rooms = [] }) {
     };
   }, []);
 
-  // Update marker posisi user, lingkaran akurasi, dan radius ruangan
   useEffect(() => {
     const map = mapRef.current;
     const group = layerGroupRef.current;
@@ -85,12 +74,16 @@ export default function LocationMap({ userLocation, rooms = [] }) {
       userLocation.latitude !== null &&
       userLocation.longitude !== null;
 
-    // Gambar semua ruangan + radius 20m-nya
     rooms.forEach((room) => {
       const rLat = Number(room.latitude);
       const rLon = Number(room.longitude);
       const radius = Number(room.radius_tolerance) || 20;
       if (Number.isNaN(rLat) || Number.isNaN(rLon)) return;
+
+      const isTarget = targetRoomId !== null && Number(room.id) === Number(targetRoomId);
+      const isAvailable = room.status !== 'unavailable';
+      const strokeColor = !isAvailable ? '#6b7280' : isTarget ? '#d97706' : '#059669';
+      const fillColor = !isAvailable ? '#9ca3af' : isTarget ? '#f59e0b' : '#10b981';
 
       const distText = hasUser
         ? `<br/><span style="color:#4b5563;">Jarak dari kamu: <b>${Math.round(
@@ -100,20 +93,19 @@ export default function LocationMap({ userLocation, rooms = [] }) {
 
       L.circle([rLat, rLon], {
         radius,
-        color: '#059669',
-        weight: 1.5,
-        fillColor: '#10b981',
-        fillOpacity: 0.16,
+        color: strokeColor,
+        weight: isTarget ? 2.5 : 1.5,
+        fillColor,
+        fillOpacity: isTarget ? 0.24 : 0.16,
       }).addTo(group);
 
-      L.marker([rLat, rLon], { icon: roomPinIcon })
+      L.marker([rLat, rLon], { icon: createRoomPinIcon(isTarget, isAvailable) })
         .bindPopup(
-          `<div style="font-size:12px;line-height:1.4;"><b>${room.room_name}</b><br/>Radius check-in: ${radius}m${distText}</div>`
+          `<div style="font-size:12px;line-height:1.4;"><b>${room.room_name}</b><br/>Radius dasar: ${radius}m${distText}</div>`
         )
         .addTo(group);
     });
 
-    // Gambar posisi user + lingkaran akurasi GPS
     if (hasUser) {
       const uLat = userLocation.latitude;
       const uLon = userLocation.longitude;
@@ -148,7 +140,7 @@ export default function LocationMap({ userLocation, rooms = [] }) {
         map.fitBounds(validCoords, { padding: [40, 40], maxZoom: 18 });
       }
     }
-  }, [userLocation, rooms]);
+  }, [userLocation, rooms, targetRoomId]);
 
   const focusUser = () => {
     const map = mapRef.current;
@@ -171,8 +163,7 @@ export default function LocationMap({ userLocation, rooms = [] }) {
     <div className="relative rounded-2xl overflow-hidden border border-gray-200 bg-gray-100">
       <div ref={containerRef} className="w-full h-60 md:h-64 z-0" />
 
-      {/* Tombol Fokus Cepat di Pojok Kanan Atas */}
-      <div className="absolute top-3 right-3 z-[400] flex flex-col gap-1.5">
+      <div className="absolute top-3 right-3 z-400 flex flex-col gap-1.5">
         {userLocation?.latitude != null && (
           <button
             type="button"
@@ -195,15 +186,14 @@ export default function LocationMap({ userLocation, rooms = [] }) {
         )}
       </div>
 
-      {/* Legenda Mini di Pojok Kiri Bawah */}
-      <div className="absolute bottom-2.5 left-2.5 z-[400] bg-white/90 backdrop-blur-sm px-2.5 py-1.5 rounded-xl border border-gray-200 text-[10px] text-gray-600 flex items-center gap-3 shadow-xs">
+      <div className="absolute bottom-2.5 left-2.5 z-400 bg-white/90 backdrop-blur-sm px-2.5 py-1.5 rounded-xl border border-gray-200 text-[10px] text-gray-600 flex items-center gap-3 shadow-xs">
         <span className="inline-flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block"></span>
+          <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" />
           Posisi Kamu
         </span>
         <span className="inline-flex items-center gap-1">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block"></span>
-          Ruangan (Radius 20m)
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
+          Area Check-in
         </span>
       </div>
     </div>
